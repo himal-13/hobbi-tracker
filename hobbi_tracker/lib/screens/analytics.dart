@@ -18,10 +18,14 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   final List<Habit> _habits = [];
   bool _isLoading = true;
   DateTimeRange _selectedDateRange = DateTimeRange(
-    start: DateTime.now().subtract(const Duration(days: 30)),
+    start: DateTime.now().subtract(const Duration(days: 60)),
     end: DateTime.now(),
   );
-  String _selectedTimeFrame = '30_days';
+  String _selectedTimeFrame = '60_days';
+  
+  // For contribution grid navigation
+  DateTime _contributionStartDate = DateTime.now().subtract(const Duration(days: 60));
+  int _contributionDays = 60;
 
   @override
   void initState() {
@@ -72,6 +76,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             start: now.subtract(const Duration(days: 30)),
             end: now,
           );
+          break;
+        case '60_days':
+          _selectedDateRange = DateTimeRange(
+            start: now.subtract(const Duration(days: 60)),
+            end: now,
+          );
+          _contributionStartDate = now.subtract(const Duration(days: 60));
           break;
         case '90_days':
           _selectedDateRange = DateTimeRange(
@@ -131,7 +142,6 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     Map<int, int> completionsByHour = {};
     Map<String, int> habitCompletionCount = {};
 
-    final daysInRange = _selectedDateRange.end.difference(_selectedDateRange.start).inDays + 1;
 
     for (final habit in _habits) {
       // Count completions for this habit
@@ -244,50 +254,67 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     return streak;
   }
 
-  Widget _buildContributionGrid() {
-    final analytics = _calculateAnalytics();
-    final daysInRange = _selectedDateRange.end.difference(_selectedDateRange.start).inDays + 1;
+  // Widget _buildContributionGrid() {
+  //   final analytics = _calculateAnalytics();
+  //   final daysInRange = _selectedDateRange.end.difference(_selectedDateRange.start).inDays + 1;
     
-    if (daysInRange > 90) {
-      return _buildYearContributionGrid();
-    } else {
-      return _buildMonthlyContributionGrid();
-    }
-  }
+  //   if (daysInRange > 90) {
+  //     return _buildYearContributionGrid();
+  //   } else {
+  //     return _buildGitHubContributionGrid();
+  //   }
+  // }
 
-  Widget _buildMonthlyContributionGrid() {
-    final analytics = _calculateAnalytics();
-    final startDate = _selectedDateRange.start;
-    final endDate = _selectedDateRange.end;
-    final daysInRange = endDate.difference(startDate).inDays + 1;
+  Widget _buildGitHubContributionGrid() {
+    // Calculate end date (yesterday, since today might not be complete)
+    final endDate = _contributionStartDate.add(Duration(days: _contributionDays - 1));
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     
-    // Group dates by month and week
-    final Map<String, Map<int, int>> contributions = {};
+    // Organize days into weeks
+    final List<List<DateTime?>> weeks = [];
+    List<DateTime?> currentWeek = [];
     
-    for (int i = 0; i < daysInRange; i++) {
-      final currentDate = startDate.add(Duration(days: i));
-      final monthKey = DateFormat('MMM yyyy').format(currentDate);
-      final weekNumber = (i / 7).floor();
+    // Fill grid with 60 days (8-9 weeks)
+    for (int i = 0; i < _contributionDays; i++) {
+      final currentDate = endDate.subtract(Duration(days: _contributionDays - 1 - i));
+      currentWeek.add(currentDate);
       
-      if (!contributions.containsKey(monthKey)) {
-        contributions[monthKey] = {};
+      // Start new week on Sunday
+      if (currentDate.weekday == 7 || i == _contributionDays - 1) {
+        weeks.add(List.from(currentWeek));
+        currentWeek.clear();
       }
-      
-      // Count completions for this day
-      int dayCompletions = 0;
-      for (final habit in _habits) {
-        if (habit.completedDates.any((d) => 
-          d.year == currentDate.year && 
-          d.month == currentDate.month && 
-          d.day == currentDate.day
-        )) {
-          dayCompletions++;
+    }
+    
+    // Calculate max completions for intensity scaling
+    int maxCompletions = 0;
+    final Map<String, int> dailyCompletions = {};
+    
+    for (final week in weeks) {
+      for (final day in week) {
+        if (day != null) {
+          int dayCompletions = 0;
+          for (final habit in _habits) {
+            if (habit.completedDates.any((d) => 
+              d.year == day.year && 
+              d.month == day.month && 
+              d.day == day.day
+            )) {
+              dayCompletions++;
+            }
+          }
+          dailyCompletions['${day.year}-${day.month}-${day.day}'] = dayCompletions;
+          if (dayCompletions > maxCompletions) {
+            maxCompletions = dayCompletions;
+          }
         }
       }
-      
-      contributions[monthKey]![weekNumber] = (contributions[monthKey]![weekNumber] ?? 0) + dayCompletions;
     }
     
+    // If no completions, set max to 1 to avoid division by zero
+    if (maxCompletions == 0) maxCompletions = 1;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -304,29 +331,185 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Contribution Heatmap',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: Colors.grey[800],
-            ),
+          // Header with navigation
+          Row(
+            children: [
+              Text(
+                'Habit Contributions',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.grey[800],
+                ),
+              ),
+              const Spacer(),
+
+            ],
           ),
           const SizedBox(height: 8),
+          Row(
+            children: [
+                            IconButton(
+                icon: Icon(Icons.chevron_left, color: Colors.grey[700]),
+                onPressed: () {
+                  setState(() {
+                    _contributionStartDate = _contributionStartDate.subtract( Duration(days: _contributionDays));
+                  });
+                },
+                tooltip: 'Previous ${
+                  _contributionDays == 60 ? '60 days' : 
+                  _contributionDays == 30 ? '30 days' : 
+                  '$_contributionDays days'
+                }',
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.grey[100],
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  DateFormat('MMM d').format(_contributionStartDate) +
+                  ' - ' +
+                  DateFormat('MMM d, yyyy').format(endDate),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey[700],
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.chevron_right,
+                  color: endDate.isBefore(today.subtract(const Duration(days: 1))) 
+                      ? Colors.grey[700] 
+                      : Colors.grey[300],
+                ),
+                onPressed: endDate.isBefore(today.subtract(const Duration(days: 1))) 
+                    ? () {
+                        setState(() {
+                          _contributionStartDate = _contributionStartDate.add( Duration(days: _contributionDays));
+                          // Don't go beyond today
+                          if (_contributionStartDate.add(Duration(days: _contributionDays - 1)).isAfter(today)) {
+                            _contributionStartDate = today.subtract(Duration(days: _contributionDays - 1));
+                          }
+                        });
+                      }
+                    : null,
+                tooltip: endDate.isBefore(today.subtract(const Duration(days: 1))) 
+                    ? 'Next ${
+                        _contributionDays == 60 ? '60 days' : 
+                        _contributionDays == 30 ? '30 days' : 
+                        '${_contributionDays} days'
+                      }'
+                    : 'Already at current period',
+              ),
+            ],
+          ),
           Text(
-            'Like GitHub contributions - darker means more habits completed',
+            'Click on a day to see details',
             style: TextStyle(
               color: Colors.grey[600],
               fontSize: 14,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
+          
+          // Contribution grid
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Day labels column
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const SizedBox(height: 12),
+                    ...['Mon', '', 'Wed', '', 'Fri', '', 'Sun'].map((day) {
+                      return Container(
+                        height: 20,
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Text(
+                          day,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey[600],
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+                const SizedBox(width: 8),
+                
+                // Weeks grid
+                ...weeks.asMap().entries.map((weekEntry) {
+                  final weekIndex = weekEntry.key;
+                  final week = weekEntry.value;
+                  
+                  return Column(
+                    children: [
+                      // Month label (only show for first week of month)
+                      Text(
+                        weekIndex == 0 || 
+                        (week[0] != null && 
+                         week[0]!.day <= 7 && 
+                         (weeks[weekIndex - 1][0] == null || 
+                          weeks[weekIndex - 1][0]!.day > 7))
+                            ? DateFormat('MMM').format(week[0]!)
+                            : '',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey[600],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      
+                      // Week column
+                      ...week.asMap().entries.map((dayEntry) {
+                        final day = dayEntry.value;
+                        
+                        if (day == null) {
+                          return Container(
+                            width: 20,
+                            height: 20,
+                            margin: const EdgeInsets.only(bottom: 4),
+                          );
+                        }
+                        
+                        final completions = dailyCompletions['${day.year}-${day.month}-${day.day}'] ?? 0;
+                        final intensity = completions / maxCompletions;
+                        
+                        return GestureDetector(
+                          onTap: () {
+                            _showDayDetails(day, completions);
+                          },
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: Tooltip(
+                              message: '${DateFormat('MMM d, yyyy').format(day)}\n$completions habit${completions != 1 ? 's' : ''} completed',
+                              textStyle: const TextStyle(fontSize: 13),
+                              child: _buildGitHubContributionCell(intensity, isToday: day.year == today.year && day.month == today.month && day.day == today.day),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  );
+                }),
+              ],
+            ),
+          ),
+          
+          const SizedBox(height: 20),
           
           // Legend
           Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _buildContributionCell(0, size: 12),
-              const SizedBox(width: 4),
               Text(
                 'Less',
                 style: TextStyle(
@@ -334,9 +517,17 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   color: Colors.grey[600],
                 ),
               ),
-              const Spacer(),
-              _buildContributionCell(4, size: 12),
+              const SizedBox(width: 12),
+              _buildGitHubContributionCell(0.0),
               const SizedBox(width: 4),
+              _buildGitHubContributionCell(0.25),
+              const SizedBox(width: 4),
+              _buildGitHubContributionCell(0.5),
+              const SizedBox(width: 4),
+              _buildGitHubContributionCell(0.75),
+              const SizedBox(width: 4),
+              _buildGitHubContributionCell(1.0),
+              const SizedBox(width: 12),
               Text(
                 'More',
                 style: TextStyle(
@@ -347,172 +538,250 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             ],
           ),
           
-          const SizedBox(height: 20),
-          
-          // Grid
-          ...contributions.entries.map((monthEntry) {
-            final weeks = monthEntry.value;
-            final maxCompletions = weeks.values.isNotEmpty ? weeks.values.reduce((a, b) => a > b ? a : b) : 0;
-            
-            return Column(
+          const SizedBox(height: 8),
+          Center(
+            child: Text(
+              '${maxCompletions} completions max in a day',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey[500],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDayDetails(DateTime day, int completions) {
+    showDialog(
+      context: context,
+      builder: (context) {
+        // Find which habits were completed on this day
+        final completedHabits = _habits.where((habit) {
+          return habit.completedDates.any((d) => 
+            d.year == day.year && 
+            d.month == day.month && 
+            d.day == day.day
+          );
+        }).toList();
+        
+        return AlertDialog(
+          title: Text(
+            DateFormat('EEEE, MMMM d, yyyy').format(day),
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  monthEntry.key,
+                  '$completions habit${completions != 1 ? 's' : ''} completed',
                   style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 16,
                     color: Colors.grey[700],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: List.generate(5, (weekIndex) {
-                    final completions = weeks[weekIndex] ?? 0;
-                    final intensity = maxCompletions > 0 ? (completions / maxCompletions) : 0;
-                    
-                    return _buildContributionCell(intensity.toDouble());
-                  }),
-                ),
                 const SizedBox(height: 16),
+                
+                if (completedHabits.isEmpty)
+                  Text(
+                    'No habits completed on this day',
+                    style: TextStyle(
+                      color: Colors.grey[500],
+                      fontStyle: FontStyle.italic,
+                    ),
+                  )
+                else
+                  ...completedHabits.map((habit) {
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: habit.color.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              color: habit.color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            habit.name,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey[800],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
               ],
-            );
-          }).toList(),
-        ],
-      ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildYearContributionGrid() {
-    final startDate = _selectedDateRange.start;
-    final endDate = _selectedDateRange.end;
-    final daysInRange = endDate.difference(startDate).inDays + 1;
-    
-    // Group by month
-    final Map<String, int> monthlyContributions = {};
-    DateTime current = startDate;
-    
-    while (current.isBefore(endDate.add(const Duration(days: 1)))) {
-      final monthKey = DateFormat('MMM').format(current);
-      monthlyContributions[monthKey] = 0;
-      
-      final nextMonth = DateTime(current.year, current.month + 1, 1);
-      if (nextMonth.isAfter(endDate)) break;
-      current = nextMonth;
-    }
-    
-    // Calculate contributions per month
-    for (final habit in _habits) {
-      for (final date in habit.completedDates) {
-        if (date.isAfter(startDate.subtract(const Duration(days: 1))) &&
-            date.isBefore(endDate.add(const Duration(days: 1)))) {
-          final monthKey = DateFormat('MMM').format(date);
-          if (monthlyContributions.containsKey(monthKey)) {
-            monthlyContributions[monthKey] = monthlyContributions[monthKey]! + 1;
-          }
-        }
-      }
-    }
-    
-    final maxContributions = monthlyContributions.values.isNotEmpty 
-        ? monthlyContributions.values.reduce((a, b) => a > b ? a : b) 
-        : 1;
-    
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Monthly Overview',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: Colors.grey[800],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Habit completions by month',
-            style: TextStyle(
-              color: Colors.grey[600],
-              fontSize: 14,
-            ),
-          ),
-          const SizedBox(height: 20),
-          
-          Wrap(
-            spacing: 8,
-            runSpacing: 12,
-            children: monthlyContributions.entries.map((entry) {
-              final intensity = maxContributions > 0 ? (entry.value / maxContributions) : 0;
-              
-              return Column(
-                children: [
-                  _buildContributionCell(intensity.toDouble(), size: 32),
-                  const SizedBox(height: 4),
-                  Text(
-                    entry.key,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey[600],
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${entry.value}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey[700],
-                    ),
-                  ),
-                ],
-              );
-            }).toList(),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildContributionCell(double intensity, {double size = 20}) {
+  Widget _buildGitHubContributionCell(double intensity, {bool isToday = false}) {
     Color color;
     
     if (intensity == 0) {
-      color = Colors.grey[100]!;
+      color = Colors.grey[200]!;
     } else if (intensity < 0.25) {
-      color = const Color(0xFF9BE9A8);
+      color = const Color.fromARGB(255, 188, 231, 195);
     } else if (intensity < 0.5) {
-      color = const Color(0xFF40C463);
+      color = const Color.fromARGB(255, 110, 196, 132);
     } else if (intensity < 0.75) {
-      color = const Color(0xFF30A14E);
+      color = const Color.fromARGB(255, 62, 184, 95);
     } else {
       color = const Color(0xFF216E39);
     }
     
     return Container(
-      width: size,
-      height: size,
+      width: 20,
+      height: 20,
+      margin: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(size / 5),
+        borderRadius: BorderRadius.circular(3),
+        border: isToday 
+            ? Border.all(color: Colors.black.withOpacity(0.3), width: 1.5)
+            : null,
+        boxShadow: isToday
+            ? [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.1),
+                  blurRadius: 3,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : null,
       ),
     );
   }
+
+  // Widget _buildYearContributionGrid() {
+  //   final startDate = _selectedDateRange.start;
+  //   final endDate = _selectedDateRange.end;
+    
+  //   // Group by month
+  //   final Map<String, int> monthlyContributions = {};
+  //   DateTime current = startDate;
+    
+  //   while (current.isBefore(endDate.add(const Duration(days: 1)))) {
+  //     final monthKey = DateFormat('MMM').format(current);
+  //     monthlyContributions[monthKey] = 0;
+      
+  //     final nextMonth = DateTime(current.year, current.month + 1, 1);
+  //     if (nextMonth.isAfter(endDate)) break;
+  //     current = nextMonth;
+  //   }
+    
+  //   // Calculate contributions per month
+  //   for (final habit in _habits) {
+  //     for (final date in habit.completedDates) {
+  //       if (date.isAfter(startDate.subtract(const Duration(days: 1))) &&
+  //           date.isBefore(endDate.add(const Duration(days: 1)))) {
+  //         final monthKey = DateFormat('MMM').format(date);
+  //         if (monthlyContributions.containsKey(monthKey)) {
+  //           monthlyContributions[monthKey] = monthlyContributions[monthKey]! + 1;
+  //         }
+  //       }
+  //     }
+  //   }
+    
+  //   final maxContributions = monthlyContributions.values.isNotEmpty 
+  //       ? monthlyContributions.values.reduce((a, b) => a > b ? a : b) 
+  //       : 1;
+    
+  //   return Container(
+  //     padding: const EdgeInsets.all(20),
+  //     decoration: BoxDecoration(
+  //       color: Colors.white,
+  //       borderRadius: BorderRadius.circular(20),
+  //       boxShadow: [
+  //         BoxShadow(
+  //           color: Colors.black.withOpacity(0.05),
+  //           blurRadius: 10,
+  //           offset: const Offset(0, 5),
+  //         ),
+  //       ],
+  //     ),
+  //     child: Column(
+  //       crossAxisAlignment: CrossAxisAlignment.start,
+  //       children: [
+  //         Text(
+  //           'Monthly Overview',
+  //           style: TextStyle(
+  //             fontSize: 18,
+  //             fontWeight: FontWeight.w700,
+  //             color: Colors.grey[800],
+  //           ),
+  //         ),
+  //         const SizedBox(height: 8),
+  //         Text(
+  //           'Habit completions by month',
+  //           style: TextStyle(
+  //             color: Colors.grey[600],
+  //             fontSize: 14,
+  //           ),
+  //         ),
+  //         const SizedBox(height: 20),
+          
+  //         Wrap(
+  //           spacing: 8,
+  //           runSpacing: 12,
+  //           children: monthlyContributions.entries.map((entry) {
+  //             final intensity = maxContributions > 0 ? (entry.value / maxContributions) : 0;
+              
+  //             return Column(
+  //               children: [
+  //                 _buildGitHubContributionCell(intensity.toDouble(), ),
+  //                 const SizedBox(height: 4),
+  //                 Text(
+  //                   entry.key,
+  //                   style: TextStyle(
+  //                     fontSize: 12,
+  //                     color: Colors.grey[600],
+  //                   ),
+  //                 ),
+  //                 const SizedBox(height: 2),
+  //                 Text(
+  //                   '${entry.value}',
+  //                   style: TextStyle(
+  //                     fontSize: 11,
+  //                     fontWeight: FontWeight.w600,
+  //                     color: Colors.grey[700],
+  //                   ),
+  //                 ),
+  //               ],
+  //             );
+  //           }).toList(),
+  //         ),
+  //       ],
+  //     ),
+  //   );
+  // }
 
   Widget _buildStatsGrid() {
     final analytics = _calculateAnalytics();
@@ -552,14 +821,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             children: [
               _buildStatCard(
                 '${analytics['totalCompleted']}',
-                'Total Completions',
+                'Completions',
                 Icons.check_circle,
                 Colors.green,
-                subtitle: 'of ${analytics['totalPossible']} possible',
               ),
               _buildStatCard(
                 '${analytics['totalStreak']}',
-                'Total Streak Days',
+                'Total Streak',
                 Icons.local_fire_department,
                 Colors.orange,
               ),
@@ -583,7 +851,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               ),
               _buildStatCard(
                 analytics['mostConsistentHabit'] as String,
-                'Most Consistent',
+                'Consistent',
                 Icons.star,
                 Colors.amber,
               ),
@@ -938,6 +1206,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final timeFrames = [
       {'value': '7_days', 'label': '7 Days'},
       {'value': '30_days', 'label': '30 Days'},
+      {'value': '60_days', 'label': '60 Days'},
       {'value': '90_days', 'label': '90 Days'},
       {'value': 'year', 'label': '1 Year'},
       {'value': 'all_time', 'label': 'All Time'},
@@ -1062,7 +1331,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                       const SizedBox(height: 20),
                       _buildStatsGrid(),
                       const SizedBox(height: 20),
-                      _buildContributionGrid(),
+                      _buildGitHubContributionGrid(),
                       const SizedBox(height: 20),
                       _buildHabitsRanking(),
                       const SizedBox(height: 20),
