@@ -1,4 +1,4 @@
-package com.example.hobbi_tracker
+package com.habitrack.hobbi
 
 import io.flutter.embedding.android.FlutterActivity
 
